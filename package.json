@@ -1,7 +1,7 @@
 {
   "name": "x402-notify",
   "version": "0.1.0",
-  "description": "Real message delivery per-message: Telegram bot messages and SMTP email with delivery receipts in-response",
+  "description": "x402-notify is a TypeScript Express service that sends a Telegram bot message or an SMTP email per request and returns the delivery receipt, charging $0.002 per message in USDC over x402 on Base or Solana.",
   "license": "Apache-2.0",
   "author": "nirholas <nichxbt@gmail.com>",
   "type": "module",
@@ -15,19 +15,21 @@
   },
   "keywords": [
     "x402",
+    "http-402",
     "micropayments",
     "usdc",
     "solana",
     "base",
     "ai-agents",
     "agentic-commerce",
-    "http-402",
     "notifications",
     "telegram",
+    "telegram-bot",
     "smtp",
     "email",
-    "messaging",
-    "alerts"
+    "delivery-receipts",
+    "express",
+    "typescript"
   ],
   "scripts": {
     "dev": "tsx src/server.ts",

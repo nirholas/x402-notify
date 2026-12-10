@@ -1,124 +1,116 @@
 # x402-notify
 
-> Real message delivery per-message: Telegram bot messages and SMTP email with delivery receipts in-response
+x402-notify is a TypeScript Express service that sends one Telegram bot message or one SMTP email per request and returns the delivery receipt in the response, charging $0.002 per message in USDC over x402 (HTTP 402) on Base or Solana. It sends nothing until you configure a bot token or an SMTP server; until then each channel runs as a labelled dry run.
 
-# x402-notify
+`POST /telegram` posts through a Telegram bot and returns the message id, the chat Telegram resolved and the delivery time. `POST /email` relays over SMTP and returns the server's acceptance line (for example `250 2.0.0 OK ...`), the Message-ID, the accepted and rejected recipients and the envelope. The payment receipt comes back in the same body as the delivery receipt.
 
-[![License: Apache 2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](./LICENSE)
-[![x402](https://img.shields.io/badge/x402-payment%20protocol-0052ff)](https://x402.org)
-[![USDC on Base + Solana](https://img.shields.io/badge/USDC-Base%20%2B%20Solana-2775ca)](https://x402.org)
+**Dry run by default.** With no `TELEGRAM_BOT_TOKEN` the Telegram channel validates the request, sends nothing and answers `200` with `source: "fixture"`, `delivered: false` and a `dryRunReason`. With no `SMTP_HOST` the email channel does the same, with a made-up `250` line in the receipt. The paywall does not know about dry runs, so **a dry-run call is still charged**. Each channel switches to live independently when its variable is set, and `GET /health` reports which is which.
 
-> One message, one payment, one receipt: Telegram and SMTP email delivered per-message with the proof of delivery in the response.
+## Install and run
 
-`POST /telegram` delivers a message through a Telegram bot and returns the message id, the resolved chat, and the delivery timestamp. `POST /email` relays a message over SMTP and returns the **acceptance receipt**: the literal line the receiving server sent back when it took responsibility for the message, plus the Message-ID and the per-recipient accepted/rejected split. Both cost $0.002 and both put the receipt in the 200 body.
-
-## Why x402 for this
-
-Notification providers sell in blocks: a monthly plan, a bundle of credits, a minimum commitment. An agent that needs to send eleven messages this month shouldn't be buying ten thousand. x402 prices a message at $0.002 and settles it in USDC at send time, so cost tracks sends exactly. And because the settlement receipt and the delivery receipt come back in the same response, the record of *what you paid for* and *what was delivered* is a single object.
-
-## Quickstart
+Needs Node `^22.20.0 || >=24.5.0`.
 
 ```bash
-git clone https://github.com/nirholas/x402-notify
-cd x402-notify
+git clone https://github.com/nirholas/x402-notify && cd x402-notify
 npm install
-npm run dev          # http://localhost:4025
+cp .env.example .env     # optional, every value has a default
+npm run dev              # http://localhost:4025
 ```
 
-No configuration needed: the server ships with the suite's receive addresses and a dry-run mode that validates the request exactly as a live send would and returns the same receipt shape, so the demo works before you have a bot token or an SMTP server. Set `PAY_TO_ADDRESS` / `SOLANA_PAY_TO_ADDRESS` to receive funds yourself.
+An unpaid call returns the `402` challenge with both rails:
 
 ```bash
-# 1. Unpaid → 402 listing both rails
 curl -i -X POST http://localhost:4025/telegram \
   -H 'Content-Type: application/json' \
-  -d '{"chatId":"123456789","text":"Deploy finished - all 412 tests green."}'
-
-# 2. Paid, via any x402 client
-npm run client
+  -d '{"chatId":"123456789","text":"Deploy finished, all tests green."}'
 ```
+
+The paid call, from a Base Sepolia wallet holding test USDC ([faucet](https://faucet.circle.com)):
+
+```bash
+PRIVATE_KEY=0x... npm run client
+```
+
+## Payment requirements
+
+Both routes cost `$0.002` (2000 atomic USDC). The unpaid response is `402` with `x402Version: 1`, scheme `exact`, `maxTimeoutSeconds: 60` and one `accepts` entry per rail. Read from `src/payments.ts`:
+
+| Rail | Network (default) | Facilitator (default) | Override |
+|---|---|---|---|
+| EVM | `base-sepolia` (testnet) | `https://x402.org/facilitator` | `NETWORK=base`, `FACILITATOR_URL` |
+| Solana | `solana` (**mainnet**) | `https://facilitator.payai.network` | `SOLANA_NETWORK=devnet`, `SOLANA_FACILITATOR_URL` |
+
+The rails do not default alike: Base starts on testnet, Solana starts on mainnet, and only the exact value `devnet` switches Solana. `payTo` defaults to the suite's public receive addresses (`PAY_TO_ADDRESS`, `SOLANA_PAY_TO_ADDRESS`); the server prints a note at startup while either is unset. The Solana fee payer is a PayAI sponsor account (`SOLANA_FEE_PAYER` overrides it), so a buyer needs USDC but no SOL. Payment is verified and settled before the route handler runs.
 
 ## API
 
-| Route | Price | What you get back |
-|---|---|---|
-| `POST /telegram` | **$0.002** | `{messageId, chat, deliveredAt}`: the message id and the chat Telegram resolved, usable later to reply to or edit the message |
-| `POST /email` | **$0.002** | the SMTP acceptance receipt: raw `250 …` response, reply code, Message-ID, host: plus accepted/rejected recipients and the envelope as sent |
-| `GET /health` | free | Liveness, active data source, configured rails |
-| `GET /.well-known/x402` | free | Machine-readable discovery manifest |
-
-Every paid route returns the purchased artifact **in the 200 body**. Nothing is deferred to a webhook or a later fetch.
-
-Full reference: [docs/api.md](docs/api.md) · [openapi.json](openapi.json) · [skill.md](skill.md)
-
-## How x402 works
-
-```
-  agent                            x402-notify                    facilitator
-    │  GET /telegram          │                                │
-    ├──────────────────────────────▶│                                │
-    │  402 + accepts[base, solana]  │                                │
-    ◀──────────────────────────────┤                                │
-    │  sign USDC authorization      │                                │
-    │  retry + X-PAYMENT            │                                │
-    ├──────────────────────────────▶│  verify + settle               │
-    │                               ├───────────────────────────────▶│
-    │  200 + artifact               │                                │
-    │  + X-PAYMENT-RESPONSE         │  ◀── tx hash / signature ──────┤
-    ◀──────────────────────────────┤                                │
-```
-
-**Pay in USDC on Base or Solana: your client picks the rail.** The 402 challenge always lists both:
-
-| Rail | Network | Asset | payTo |
+| Route | Price | Body | Returns |
 |---|---|---|---|
-| EVM | `base-sepolia` (`base` via `NETWORK=base`) | USDC | `0x40252CFDF8B20Ed757D61ff157719F33Ec332402` |
-| Solana | `solana` | USDC (SPL) | `WwwuGbqHrwF5RG89KhUbmRWEvjnRH9k5kVM5p7T3WwW` |
+| `POST /telegram` | $0.002 | `chatId` and `text` required; `parseMode` (`Markdown`, `MarkdownV2`, `HTML`), `silent`, `disableWebPagePreview` optional | `messageId`, `chat`, `deliveredAt`, `textLength`, `delivered`, `source`, `payment` |
+| `POST /email` | $0.002 | `to`, `subject` and one of `text` or `html` required; `from`, `replyTo`, `cc`, `bcc` optional | `receipt` (`smtpResponse`, `smtpCode`, `messageId`, `host`, `acceptedAt`), `accepted`, `rejected`, `envelope`, `delivered`, `source`, `payment` |
+| `GET /health` | free | none | `{ok, service, channels: {telegram, email}, rails}` |
+| `GET /.well-known/x402` | free | none | Discovery manifest |
 
-The Solana rail's `extra.feePayer` is a public facilitator sponsor account that pays the SOL network fee, so a buyer needs only USDC: no SOL for gas. Wallets that sign serialized transactions (Phantom, most agent SDKs) can use the built-in helpers at `POST /api/x402-checkout?action=prepare|encode`.
+Limits enforced by the code: Telegram `text` at most 4096 characters; email at most 50 addresses in each of `to`, `cc` and `bcc`, subject at most 998 characters, JSON body at most 512 KB. Field reference: [docs/api.md](docs/api.md), [skill.md](skill.md), [openapi.json](openapi.json).
 
-## Real backend / API keys
+## Configuration
 
-The two channels are configured independently, so you can enable either or both.
+| Variable | Default | Purpose |
+|---|---|---|
+| `PORT` | `4025` | Listen port |
+| `TELEGRAM_BOT_TOKEN` | unset (dry run) | Live Telegram delivery; free from @BotFather |
+| `TELEGRAM_BASE_URL` | `https://api.telegram.org` | Self-hosted Bot API server |
+| `SMTP_HOST` | unset (dry run) | Live email relay |
+| `SMTP_PORT`, `SMTP_SECURE` | `587` (STARTTLS), implicit TLS on `465` | Connection mode |
+| `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM` | unset | SMTP credentials and default From address |
+| `PAY_TO_ADDRESS`, `SOLANA_PAY_TO_ADDRESS` | suite public receive addresses | Where fees are paid |
+| `NETWORK`, `SOLANA_NETWORK` | `base-sepolia`, `solana` (mainnet) | Payment networks |
+| `FACILITATOR_URL`, `SOLANA_FACILITATOR_URL`, `SOLANA_FEE_PAYER` | x402.org, PayAI, PayAI sponsor | Facilitators and fee payer |
+| `PUBLIC_BASE_URL` | request host | Base of the `resource` URL in the 402 |
 
-| Env var | Unlocks |
-|---|---|
-| `TELEGRAM_BOT_TOKEN` | Real Telegram delivery. Free from [@BotFather](https://t.me/botfather): send it `/newbot`. |
-| `TELEGRAM_BASE_URL` | Point at a self-hosted Bot API server: rarely needed. |
-| `SMTP_HOST` | Real email relay. Works with any SMTP server. |
-| `SMTP_PORT` | Default `587` (STARTTLS). `465` switches to implicit TLS automatically. |
-| `SMTP_USER` / `SMTP_PASS` | Credentials. Omit both for an unauthenticated relay. |
-| `SMTP_FROM` | Default From address. Falls back to `SMTP_USER`. |
-| `SMTP_SECURE` | Force implicit TLS on or off, overriding the port heuristic. |
+To find a Telegram `chatId`, message your bot, then read `result[].message.chat.id` from `https://api.telegram.org/bot<TOKEN>/getUpdates`. For a channel use `@channelusername` and make the bot an admin.
 
-**Without them, everything still works: and tells you so.** An unconfigured channel validates the request exactly as a live send would (address syntax, length limits, required fields), then returns `"delivered": false` with a `dryRunReason`. The receipt has the same shape as a live one, so you can build and test the whole flow, then flip a single env var to make it real. There is no mode in which this service claims a delivery it did not make.
+## FAQ
 
-To find a Telegram `chatId`: message your bot, then `GET https://api.telegram.org/bot<TOKEN>/getUpdates` and read `result[].message.chat.id`. For a channel, use `@channelusername` and make the bot an admin.
+### What is x402-notify?
 
-## Human checkout
+A pay-per-message notification service for agents. An agent that needs to ping a Telegram chat or send an email pays $0.002 in USDC for that one message and gets the provider's receipt back in the same response, with no account and no subscription.
 
-For a browser-facing checkout, drop in [`@three-ws/x402-payment-modal`](https://www.npmjs.com/package/@three-ws/x402-payment-modal): it reads the 402 challenge and drives the whole connect → sign → settle flow for **both** rails (Phantom on Solana, any injected wallet on EVM), with SIWX re-entry so a returning buyer skips the wallet prompt, and client-side spending caps that stop an agent or a mis-click from over-spending. Reference it from npm or the CDN; it is a separate proprietary package and is never vendored here.
+### Does it actually send messages?
 
-## For AI agents
+Only after you configure it. A fresh install is a dry run on both channels: it validates the request, sends nothing and says so with `delivered: false`, `source: "fixture"` and a `dryRunReason`. Set `TELEGRAM_BOT_TOKEN` for live Telegram, `SMTP_HOST` for live email. Live Telegram sets `delivered: true`; live email sets it when the server accepted at least one recipient.
 
-- **[`skill.md`](skill.md)**: the agent-facing contract: every endpoint, its price, its response schema, and how to pay. Point your agent at this file.
-- **`GET /.well-known/x402`**: machine-readable discovery ([manifest](public/.well-known/x402)). Lists both rails per resource.
-- **[`examples/mcp-tool.md`](examples/mcp-tool.md)**: expose this service as an MCP tool for Claude in about 30 lines.
-- **[`examples/agent-client.ts`](examples/agent-client.ts)**: a complete paid call with `x402-fetch`, printing the artifact and the decoded settlement receipt.
-- **Discovery/listing**: indexable by [x402scan.com](https://x402scan.com), the [x402 Bazaar](https://x402.org), and [agentic.market](https://agentic.market). Deploy, then submit your public base URL; all three read `/.well-known/x402`.
+### Am I charged for a dry run or a rejected request?
 
-## Docs
+Yes to both. The paywall settles payment before the handler runs, so a missing field (`400`), a Telegram or SMTP refusal (`400 delivery_rejected`) and an unreachable provider (`502 upstream_error`) are charged like a success. The one case that is not charged is a failed settlement (`502 settlement_error`) or an unreachable facilitator. Check `GET /health` for `channels` before paying, and validate the request on the client.
 
-<https://nirholas.github.io/x402-notify/>: [tutorial](docs/tutorial.md) · [API reference](docs/api.md) · [for agents](docs/agents.md)
+### What does the email receipt prove?
 
-## Support
+That the SMTP server you configured accepted the message for delivery, quoting its own reply line and Message-ID. It is not proof the recipient read it, or that it reached an inbox. Rejected recipients are listed in `rejected`.
 
-nichxbt@gmail.com
+### Can a caller choose the From address or the chat?
+
+Yes. `from` and `replyTo` in an email request override the configured sender, subject to what your SMTP server allows, and `chatId` can be any chat the bot can post to. Anyone who pays can use your bot and your SMTP account, so run it on credentials you are willing to expose to paying callers.
+
+### Which SMTP servers work?
+
+Any server nodemailer can reach: `SMTP_HOST` with `SMTP_PORT` (default 587 with STARTTLS, 465 for implicit TLS), optional `SMTP_USER` and `SMTP_PASS`. Without credentials it tries an unauthenticated relay.
+
+### Which networks do I pay on, and which are real money?
+
+USDC on Base (`base-sepolia` by default) or Solana (`solana` mainnet by default). Set `SOLANA_NETWORK=devnet` for a safe first run. The default `payTo` addresses belong to the suite, not to you, so set your own before charging anyone.
+
+### Does it have a test suite?
+
+No. `npm run typecheck` runs `tsc --noEmit`, and `npm run client` runs a paid call against a running server.
+
+## More
+
+Agent-facing docs: [skill.md](skill.md), `GET /.well-known/x402` on a running server, [examples/mcp-tool.md](examples/mcp-tool.md), [examples/curl.md](examples/curl.md). For a browser checkout, the optional `@three-ws/x402-payment-modal` package reads the 402 challenge and drives the wallet flow for both rails. Docs site: [nirholas.github.io/x402-notify](https://nirholas.github.io/x402-notify/) ([tutorial](https://nirholas.github.io/x402-notify/tutorial.md), [API](https://nirholas.github.io/x402-notify/api.md), [agents](https://nirholas.github.io/x402-notify/agents.md)). Part of the [x402 Suite](https://github.com/nirholas/x402-suite). Contact: nichxbt@gmail.com.
 
 ## License
 
-Apache-2.0: see [LICENSE](LICENSE).
-
-Part of the [x402 Suite](https://github.com/nirholas/x402-suite).
+[Apache-2.0](LICENSE)
 
 ## Star History
 

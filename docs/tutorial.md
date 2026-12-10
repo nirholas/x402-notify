@@ -10,7 +10,7 @@ cd x402-notify
 npm install
 ```
 
-Node 18+ is required (the server uses the built-in `fetch`).
+Node `^22.20.0 || >=24.5.0` is required (the server uses the built-in `fetch`).
 
 ## 2. Configure (optional)
 

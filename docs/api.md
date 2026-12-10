@@ -71,6 +71,8 @@ curl -s -X POST http://localhost:4025/telegram \
 
 `400 missing_chat_id` / `missing_text` for an incomplete request. `400 text_too_long` above Telegram's 4,096-character single-message limit. `400 delivery_rejected` when Telegram refuses — the message quotes Telegram's own `description`, usually "chat not found" (wrong id) or "bot was blocked by the user". With no token configured you get `200` with `delivered: false` and a `dryRunReason`, never a false success.
 
+**Charged:** payment settles before the handler runs, so every 4xx and 5xx here (and every dry-run `200`) is returned after the payment has been taken. Only a failed settlement (`settlement_error`) or an unreachable facilitator is free. Validate the request on the client first.
+
 ---
 
 ## `POST /email`
@@ -162,7 +164,7 @@ the SMTP acceptance receipt — raw `250 …` response, reply code, Message-ID, 
 {
   "ok": true,
   "service": "x402-notify",
-  "source": "fixture",
+  "channels": { "telegram": "fixture", "email": "fixture" },
   "rails": [
     { "rail": "evm", "network": "base-sepolia" },
     { "rail": "solana", "network": "solana" }

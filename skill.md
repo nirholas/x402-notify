@@ -118,7 +118,7 @@ Returns the SMTP acceptance receipt — raw `250 …` response, reply code, Mess
 
 | Route | Returns |
 |---|---|
-| `GET /health` | `{ok, service, source, rails}` — liveness plus the rails this instance advertises |
+| `GET /health` | `{ok, service, channels, rails}` — liveness, whether each channel is `live` or `fixture`, and the rails this instance advertises |
 | `GET /.well-known/x402` | The discovery manifest below |
 
 ## Payment
@@ -160,6 +160,8 @@ The Solana `extra.feePayer` sponsor pays the SOL network fee, so you need only U
 | `no_payment_rail` | 500 | Neither rail is configured on this instance |
 | `facilitator_unreachable` | 502 | The rail's facilitator could not be reached to verify |
 | `settlement_error` | 502 | Verified, but settlement failed — you were not charged |
+
+**Charged:** payment settles before the handler runs, so every 4xx and 5xx here (and every dry-run `200`) is returned after the payment has been taken. Only a failed settlement (`settlement_error`) or an unreachable facilitator is free. Validate the request on the client first.
 
 ## Data source
 
