@@ -4,7 +4,7 @@ How an autonomous agent finds this service, pays for a call, and uses what comes
 
 ## 1. Discovery
 
-Two machine-readable entry points, both free:
+Two machine-readable entry points, both free. The manifest is built from the running server's config, so its networks and `payTo` addresses are the ones it accepts:
 
 ```bash
 curl -s {BASE_URL}/.well-known/x402      # the manifest below
@@ -12,7 +12,7 @@ curl -s {BASE_URL}/.well-known/x402      # the manifest below
 
 ```jsonc
 {
-  "x402Version": 1,
+  "x402Version": 2,
   "name": "x402-notify",
   "description": "Real message delivery per-message: Telegram bot messages and SMTP email with delivery receipts in-response",
   "resources": [
@@ -21,8 +21,8 @@ curl -s {BASE_URL}/.well-known/x402      # the manifest below
       "description": "Deliver one Telegram message to a chat, group or channel.",
       "price": "$0.002",
       "accepts": [
-        { "scheme": "exact", "network": "base-sepolia", "asset": "USDC", "payTo": "0x40252CFDF8B20Ed757D61ff157719F33Ec332402", "maxAmountRequired": "2000" },
-        { "scheme": "exact", "network": "solana",       "asset": "USDC", "payTo": "WwwuGbqHrwF5RG89KhUbmRWEvjnRH9k5kVM5p7T3WwW", "maxAmountRequired": "2000" }
+        { "scheme": "exact", "network": "eip155:84532", "amount": "2000", "asset": "0x036CbD53842c5426634e7929541eC2318f3dCF7e", "payTo": "0x40252CFDF8B20Ed757D61ff157719F33Ec332402" /* … */ },
+        { "scheme": "exact", "network": "solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1", "amount": "2000", "asset": "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU", "payTo": "WwwuGbqHrwF5RG89KhUbmRWEvjnRH9k5kVM5p7T3WwW" /* … */ }
       ],
       "outputSchema": { /* … */ }
     }
@@ -35,24 +35,33 @@ And [`skill.md`](https://github.com/nirholas/x402-notify/blob/main/skill.md) at 
 
 ## 2. Paying
 
-**Pay in USDC on Base or Solana — your client picks the rail.** Every 402 lists both:
+**Pay in USDC on Base or Solana — your client picks the rail.** Every 402 lists both (defaults shown; with `NETWORK=base` they are Base `eip155:8453` and Solana mainnet `solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp`):
 
-| Rail | Network | Asset | payTo | Facilitator |
-|---|---|---|---|---|
-| EVM | `base-sepolia` / `base` | USDC `0x036CbD53842c5426634e7929541eC2318f3dCF7e` | `0x40252CFDF8B20Ed757D61ff157719F33Ec332402` | `https://x402.org/facilitator` |
-| Solana | `solana` | USDC `EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v` | `WwwuGbqHrwF5RG89KhUbmRWEvjnRH9k5kVM5p7T3WwW` | `https://facilitator.payai.network` |
+| Rail | Network | Asset | payTo |
+|---|---|---|---|
+| EVM | `eip155:84532` (Base Sepolia) | USDC `0x036CbD53842c5426634e7929541eC2318f3dCF7e` | `0x40252CFDF8B20Ed757D61ff157719F33Ec332402` |
+| Solana | `solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1` (Solana Devnet) | USDC `4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU` | `WwwuGbqHrwF5RG89KhUbmRWEvjnRH9k5kVM5p7T3WwW` |
+
+One facilitator settles both rails: `https://x402.org/facilitator` on testnets, `https://facilitator.payai.network` on mainnet, unless the operator sets `FACILITATOR_URL`.
 
 ### EVM
 
-The wallet signs an EIP-3009 transfer authorization entirely locally — no round-trip, no gas from the agent. With [`x402-fetch`](https://www.npmjs.com/package/x402-fetch) it's two lines:
+The wallet signs an EIP-3009 transfer authorization entirely locally — no round-trip, no gas from the agent. With the official [`@x402/fetch`](https://www.npmjs.com/package/@x402/fetch) client:
 
 ```ts
+import { ExactEvmScheme } from "@x402/evm/exact/client";
+import { wrapFetchWithPayment, x402Client } from "@x402/fetch";
 import { privateKeyToAccount } from "viem/accounts";
-import { wrapFetchWithPayment } from "x402-fetch";
 
-const payFetch = wrapFetchWithPayment(fetch, privateKeyToAccount(process.env.PRIVATE_KEY as `0x${string}`));
-const res = await payFetch("{BASE_URL}/telegram");   // 402 → pay → 200, transparently
+const client = new x402Client().register(
+  "eip155:*",
+  new ExactEvmScheme(privateKeyToAccount(process.env.PRIVATE_KEY as `0x${string}`)),
+);
+const payFetch = wrapFetchWithPayment(fetch, client);
+const res = await payFetch("{BASE_URL}/telegram", { method: "POST", headers: { "Content-Type": "application/json" }, body });   // 402 → pay → 200, transparently
 ```
+
+An agent with a Solana key registers `ExactSvmScheme` from `@x402/svm/exact/client` for `"solana:*"` on the same client.
 
 ### Solana
 
@@ -68,43 +77,50 @@ POST {BASE_URL}/api/x402-checkout?action=encode
   → { "x_payment" }
 ```
 
-Retry the original request with `X-PAYMENT: <x_payment>`. The `extra.feePayer` sponsor covers the SOL network fee, so the agent's wallet needs only USDC.
+Retry the original request with `PAYMENT-SIGNATURE: <x_payment>` (it is an x402 v2 payload). The `extra.feePayer` is the facilitator's fee payer; it covers the SOL network fee, so the agent's wallet needs only USDC.
 
 ### What the 402 tells you
 
-Each entry in `accepts[]` carries an `outputSchema` describing the route it guards:
+The 402 carries the x402 v2 Bazaar discovery extension, `extensions.bazaar`, describing the route it guards:
 
 ```jsonc
-"outputSchema": {
-  "input":  { "type": "http", "method": "POST", "bodyType": "json",
-              "bodyFields": { "chatId": { "type": "string" }, "text": { "type": "string" } } },
-  "output": { "type": "object", "properties": { "delivered": { "type": "boolean" } } }
+"extensions": {
+  "bazaar": {
+    "info": {
+      "input":  { "type": "http", "method": "POST", … },
+      "output": { "type": "json", "example": { … } }
+    },
+    "schema": { /* JSON Schema: the route's parameters and its 200 body */ }
+  }
 }
 ```
 
 `input` is how to call the route, `output` is the shape of the 200 body. Both are generated from
 [`openapi.json`](https://github.com/nirholas/x402-notify/blob/main/openapi.json), so a client that only
-ever sees a 402 can still invoke the endpoint correctly and parse what comes back. Both rails carry
-the same schema.
+ever sees a 402 can still invoke the endpoint correctly and parse what comes back.
 
 ### Protocol version
 
-This service speaks **x402 v1**: the challenge is `{ x402Version: 1, error, accepts[] }`, which is
-what the `x402-fetch` clients in [`examples/`](https://github.com/nirholas/x402-notify/tree/main/examples)
-and every current wallet integration expect. x402 v2 — CAIP-2 network ids and
-`extensions.bazaar.schema` instead of `outputSchema` — is a future upgrade for agentcash
-compatibility; it changes the challenge shape, so it will land as a deliberate version bump rather
-than silently.
+This service speaks **x402 v2**: the challenge is `{ x402Version: 2, error, resource, accepts[], extensions }`,
+sent in the `PAYMENT-REQUIRED` header (base64) and as the body, with CAIP-2 network ids and the price in
+`amount`. The payment goes in `PAYMENT-SIGNATURE` and the receipt comes back in `PAYMENT-RESPONSE`, which is
+what the `@x402/fetch` client in [`examples/`](https://github.com/nirholas/x402-notify/tree/main/examples)
+expects. x402 v1 clients that send `X-PAYMENT` get a 402 asking them to upgrade.
+
+### When you are charged
+
+- Both `POST /telegram` and `POST /email` settle **before** the message is sent, because a delivered message cannot be unsent. A request rejected after payment (`400`, `400 delivery_rejected`, `502 upstream_error`) has already been charged, and so has a dry run (it answers `200`). Check the request first.
+- If settlement fails you get a 402 and no artifact.
 
 ## 3. What you get back
 
 A `200` whose body **is** the artifact — every paid route in this service returns what you bought inline. No job ids, no polling, no webhooks. Alongside it:
 
-- `X-PAYMENT-RESPONSE` header — base64 JSON settlement receipt
-- `payment` field in the body — the same receipt, for agents that only parse JSON
+- `PAYMENT-RESPONSE` header — base64 JSON settlement: `{ "success": true, "transaction": "5xk…", "network": "solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1", "payer": "9wF…" }`
+- `payment` field in the body — the payment as the handler saw it (rail, network, payer, amount, asset), for agents that only parse JSON:
 
 ```json
-{ "success": true, "rail": "solana", "network": "solana", "transaction": "5xk…", "payer": "9wF…", "amount": "2000" }
+{ "success": true, "rail": "solana", "network": "solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1", "transaction": "5xk…", "payer": "9wF…", "amount": "2000" }
 ```
 
 Persist it — it's the audit trail linking a spend to the data it bought.

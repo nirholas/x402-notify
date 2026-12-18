@@ -65,8 +65,9 @@ npm run dev
 x402-notify listening on http://localhost:4025
   data source: fixture
   payment rails:
-    evm     base-sepolia   → 0x40252CFDF8B20Ed757D61ff157719F33Ec332402
-    solana  solana         → WwwuGbqHrwF5RG89KhUbmRWEvjnRH9k5kVM5p7T3WwW
+    evm     eip155:84532                             → 0x40252CFDF8B20Ed757D61ff157719F33Ec332402
+    solana  solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1  → WwwuGbqHrwF5RG89KhUbmRWEvjnRH9k5kVM5p7T3WwW
+    facilitator: https://x402.org/facilitator
   paid routes:
     POST /telegram           $0.002
     POST /email              $0.002
@@ -89,23 +90,26 @@ curl -i -X POST http://localhost:4025/telegram \
   -d '{"chatId":"123456789","text":"Deploy finished - all 412 tests green."}'
 ```
 
-You get `HTTP/1.1 402 Payment Required` and a body listing **both** rails:
+You get `HTTP/1.1 402 Payment Required` with a `PAYMENT-REQUIRED` header (base64) and the same object as the body, listing **both** rails:
 
 ```json
 {
-  "x402Version": 1,
-  "error": "X-PAYMENT header is required",
+  "x402Version": 2,
+  "error": "PAYMENT-SIGNATURE header is required",
+  "resource": {
+    "url": "http://localhost:4025/telegram",
+    "description": "Deliver one Telegram message — message id and chat returned in-response",
+    "mimeType": "application/json",
+    "serviceName": "x402-notify"
+  },
   "accepts": [
     {
       "scheme": "exact",
-      "network": "base-sepolia",
-      "maxAmountRequired": "2000",
-      "resource": "http://localhost:4025/telegram",
-      "description": "Deliver one Telegram message to a chat, group or channel.",
-      "mimeType": "application/json",
-      "payTo": "0x40252CFDF8B20Ed757D61ff157719F33Ec332402",
-      "maxTimeoutSeconds": 60,
+      "network": "eip155:84532",
+      "amount": "2000",
       "asset": "0x036CbD53842c5426634e7929541eC2318f3dCF7e",
+      "payTo": "0x40252CFDF8B20Ed757D61ff157719F33Ec332402",
+      "maxTimeoutSeconds": 120,
       "extra": {
         "name": "USDC",
         "version": "2"
@@ -113,40 +117,37 @@ You get `HTTP/1.1 402 Payment Required` and a body listing **both** rails:
     },
     {
       "scheme": "exact",
-      "network": "solana",
-      "maxAmountRequired": "2000",
-      "resource": "http://localhost:4025/telegram",
-      "description": "Deliver one Telegram message to a chat, group or channel.",
-      "mimeType": "application/json",
+      "network": "solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1",
+      "amount": "2000",
+      "asset": "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
       "payTo": "WwwuGbqHrwF5RG89KhUbmRWEvjnRH9k5kVM5p7T3WwW",
-      "maxTimeoutSeconds": 60,
-      "asset": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+      "maxTimeoutSeconds": 120,
       "extra": {
-        "name": "USD Coin",
-        "decimals": 6,
-        "feePayer": "2wKupLR9q6wXYppw8Gr2NvWxKBUqm4PPJKkQfoxHDBg4",
-        "amount": "2000"
+        "feePayer": "<the facilitator's fee payer>"
       }
     }
-  ]
+  ],
+  "extensions": { "bazaar": { "info": { "input": { … }, "output": { … } }, "schema": { … } } }
 }
 ```
 
-Read it as: *"pay $0.002 of USDC to one of these two addresses, on whichever chain you prefer, then ask again."* `maxAmountRequired` is in atomic units — USDC has 6 decimals, so `"2000"` is `$0.002`.
+Read it as: *"pay $0.002 of USDC to one of these two addresses, on whichever chain you prefer, then ask again."* `amount` is in atomic units — USDC has 6 decimals, so `"2000"` is `$0.002`. Networks are CAIP-2 ids: `eip155:84532` is Base Sepolia and `solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1` is Solana Devnet, the defaults. `extensions.bazaar` tells an agent how to call the route and what comes back.
 
 ## 5. Pay for it
 
-### EVM (Base) — `x402-fetch`
+### EVM (Base) — `@x402/fetch`
 
 The included client does the whole dance. Give it a funded key:
 
 ```bash
-# A base-sepolia key with testnet USDC. Faucet: https://faucet.circle.com
+# A Base Sepolia key with testnet USDC. Faucet: https://faucet.circle.com
 export PRIVATE_KEY=0xYourTestnetPrivateKey
 npm run client
 ```
 
-`wrapFetchWithPayment` catches the 402, signs an EIP-3009 USDC authorization for the amount quoted, and replays the request with the `X-PAYMENT` header. You never write the retry loop.
+`wrapFetchWithPayment` from the official `@x402/fetch` client catches the 402, reads the `PAYMENT-REQUIRED` header, signs an EIP-3009 USDC authorization for the amount quoted, and replays the request with the `PAYMENT-SIGNATURE` header. You never write the retry loop.
+
+Both routes settle the payment before the message is sent (a delivered message cannot be unsent), so a request rejected after payment (400, delivery_rejected, 502) is still charged.
 
 ### Solana
 
@@ -159,14 +160,14 @@ curl -s -X POST 'http://localhost:4025/api/x402-checkout?action=prepare' \
   -d '{"accept": <the solana entry from the 402 body>, "buyer": "<your base58 pubkey>"}'
 # → { "tx_base64": "...", "recent_blockhash": "..." }
 
-# 2. Sign tx_base64 with your wallet, then wrap it into an X-PAYMENT header
+# 2. Sign tx_base64 with your wallet, then wrap it into a PAYMENT-SIGNATURE value
 curl -s -X POST 'http://localhost:4025/api/x402-checkout?action=encode' \
   -H 'content-type: application/json' \
-  -d '{"accept": <same accept>, "signed_tx_base64": "<signed>", "resource_url": "<the resource field>"}'
+  -d '{"accept": <same accept>, "signed_tx_base64": "<signed>", "resource_url": "<resource.url from the 402>"}'
 # → { "x_payment": "..." }
 ```
 
-Then retry the original request with `X-PAYMENT: <x_payment>`. In a browser, [`@three-ws/x402-payment-modal`](https://www.npmjs.com/package/@three-ws/x402-payment-modal) does all of this from a single `<button>`.
+Then retry the original request with `PAYMENT-SIGNATURE: <x_payment>`. In a browser, [`@three-ws/x402-payment-modal`](https://www.npmjs.com/package/@three-ws/x402-payment-modal) does all of this from a single `<button>`.
 
 ## 6. Read the artifact
 
@@ -190,7 +191,7 @@ Then retry the original request with `X-PAYMENT: <x_payment>`. In a browser, [`@
   "payment": {
     "success": true,
     "rail": "evm",
-    "network": "base-sepolia",
+    "network": "eip155:84532",
     "transaction": "0x9c1f…",
     "payer": "0xA11ce…",
     "amount": "2000",
@@ -203,7 +204,7 @@ Then retry the original request with `X-PAYMENT: <x_payment>`. In a browser, [`@
 Two things to notice:
 
 - **The artifact is in the body.** There's no job id to poll and no webhook to wait for — the thing you paid for is right there.
-- **`payment` is your receipt.** It repeats the `X-PAYMENT-RESPONSE` header: which rail settled, the transaction hash or signature, and who paid. Log it; it's your proof of purchase.
+- **`payment` is your receipt.** It says which rail you paid on, who paid, and how much. The route settles before it runs, so `transaction` is the settled hash or signature; the `PAYMENT-RESPONSE` header (`{ success, transaction, network, payer }`) carries the same settlement. Log it; it's your proof of purchase.
 
 Two fields decide everything an agent needs to know:
 
@@ -217,9 +218,9 @@ For Telegram, `messageId` plus `chat.id` is a permanent handle: an agent can use
 Testnet USDC is fine for development. For real money:
 
 ```bash
-NETWORK=base                                   # EVM rail → Base mainnet
-FACILITATOR_URL=https://facilitator.payai.network   # x402.org only settles base-sepolia
-SOLANA_NETWORK=mainnet-beta                    # already the default
+NETWORK=base                                   # Base mainnet; Solana follows (mainnet)
+# FACILITATOR_URL defaults to https://facilitator.payai.network on mainnet
+# (x402.org settles only Base Sepolia and Solana Devnet)
 SOLANA_RPC_URL=https://your-dedicated-rpc      # the public RPC is rate-limited
 PAY_TO_ADDRESS=0xYourEvmAddress
 SOLANA_PAY_TO_ADDRESS=YourSolanaAddress

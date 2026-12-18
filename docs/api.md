@@ -2,7 +2,7 @@
 
 Base URL: `http://localhost:4025` locally, or your deployment's origin.
 
-All paid routes answer `402` when called without an `X-PAYMENT` header, and the 402 body lists **both** payment rails. See [tutorial.md](tutorial.md) for the end-to-end flow and [agents.md](agents.md) for the agent integration.
+All paid routes answer `402` when called without a `PAYMENT-SIGNATURE` header. The service speaks x402 v2: the 402 carries the `PaymentRequired` object in the `PAYMENT-REQUIRED` header (base64) and as the body, and lists **both** payment rails. See [tutorial.md](tutorial.md) for the end-to-end flow and [agents.md](agents.md) for the agent integration.
 
 ---
 
@@ -35,7 +35,7 @@ curl -s -X POST http://localhost:4025/telegram \
 
 ### Response `200`
 
-`{messageId, chat, deliveredAt}` — the message id and the chat Telegram resolved, usable later to reply to or edit the message. The `payment` field mirrors the `X-PAYMENT-RESPONSE` header.
+`{messageId, chat, deliveredAt}` — the message id and the chat Telegram resolved, usable later to reply to or edit the message. This route settles the payment **before** it runs, so the `payment` field carries the settled `transaction`, and an error below is still charged.
 
 ```json
 {
@@ -57,7 +57,7 @@ curl -s -X POST http://localhost:4025/telegram \
   "payment": {
     "success": true,
     "rail": "evm",
-    "network": "base-sepolia",
+    "network": "eip155:84532",
     "transaction": "0x9c1f…",
     "payer": "0xA11ce…",
     "amount": "2000",
@@ -71,7 +71,7 @@ curl -s -X POST http://localhost:4025/telegram \
 
 `400 missing_chat_id` / `missing_text` for an incomplete request. `400 text_too_long` above Telegram's 4,096-character single-message limit. `400 delivery_rejected` when Telegram refuses — the message quotes Telegram's own `description`, usually "chat not found" (wrong id) or "bot was blocked by the user". With no token configured you get `200` with `delivered: false` and a `dryRunReason`, never a false success.
 
-**Charged:** payment settles before the handler runs, so every 4xx and 5xx here (and every dry-run `200`) is returned after the payment has been taken. Only a failed settlement (`settlement_error`) or an unreachable facilitator is free. Validate the request on the client first.
+**Charged:** payment settles before the handler runs, so every 4xx and 5xx here (and every dry-run `200`) is returned after the payment has been taken. Only a failed settlement (a `402`, or `settlement_error` when the facilitator cannot be reached) or an unreachable facilitator at verification is free, and nothing is sent then. Validate the request on the client first.
 
 ---
 
@@ -110,7 +110,7 @@ curl -s -X POST http://localhost:4025/email \
 
 ### Response `200`
 
-the SMTP acceptance receipt — raw `250 …` response, reply code, Message-ID, host — plus accepted/rejected recipients and the envelope as sent. The `payment` field mirrors the `X-PAYMENT-RESPONSE` header.
+the SMTP acceptance receipt — raw `250 …` response, reply code, Message-ID, host — plus accepted/rejected recipients and the envelope as sent. This route settles the payment **before** it runs, so the `payment` field carries the settled `transaction`, and an error below is still charged.
 
 ```json
 {
@@ -140,11 +140,11 @@ the SMTP acceptance receipt — raw `250 …` response, reply code, Message-ID, 
   "payment": {
     "success": true,
     "rail": "solana",
-    "network": "solana",
+    "network": "solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1",
     "transaction": "5xkQ…",
     "payer": "9wFh…",
     "amount": "2000",
-    "asset": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+    "asset": "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
     "resource": "http://localhost:4025/email"
   }
 }
@@ -166,15 +166,15 @@ the SMTP acceptance receipt — raw `250 …` response, reply code, Message-ID, 
   "service": "x402-notify",
   "channels": { "telegram": "fixture", "email": "fixture" },
   "rails": [
-    { "rail": "evm", "network": "base-sepolia" },
-    { "rail": "solana", "network": "solana" }
+    { "rail": "evm", "network": "eip155:84532" },
+    { "rail": "solana", "network": "solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1" }
   ]
 }
 ```
 
 ### `GET /.well-known/x402`
 
-The discovery manifest. Every resource entry carries its price and an `accepts` array with both rails. This is what [x402scan.com](https://x402scan.com), the x402 Bazaar and [agentic.market](https://agentic.market) index.
+The discovery manifest, built from the running server's config. Every resource entry carries its price and an `accepts` array with both rails (CAIP-2 networks). This is what [x402scan.com](https://x402scan.com), the x402 Bazaar and [agentic.market](https://agentic.market) index.
 
 ---
 
@@ -182,19 +182,22 @@ The discovery manifest. Every resource entry carries its price and an `accepts` 
 
 ```json
 {
-  "x402Version": 1,
-  "error": "X-PAYMENT header is required",
+  "x402Version": 2,
+  "error": "PAYMENT-SIGNATURE header is required",
+  "resource": {
+    "url": "http://localhost:4025/telegram",
+    "description": "Deliver one Telegram message — message id and chat returned in-response",
+    "mimeType": "application/json",
+    "serviceName": "x402-notify"
+  },
   "accepts": [
     {
       "scheme": "exact",
-      "network": "base-sepolia",
-      "maxAmountRequired": "2000",
-      "resource": "http://localhost:4025/telegram",
-      "description": "Deliver one Telegram message to a chat, group or channel.",
-      "mimeType": "application/json",
-      "payTo": "0x40252CFDF8B20Ed757D61ff157719F33Ec332402",
-      "maxTimeoutSeconds": 60,
+      "network": "eip155:84532",
+      "amount": "2000",
       "asset": "0x036CbD53842c5426634e7929541eC2318f3dCF7e",
+      "payTo": "0x40252CFDF8B20Ed757D61ff157719F33Ec332402",
+      "maxTimeoutSeconds": 120,
       "extra": {
         "name": "USDC",
         "version": "2"
@@ -202,45 +205,40 @@ The discovery manifest. Every resource entry carries its price and an `accepts` 
     },
     {
       "scheme": "exact",
-      "network": "solana",
-      "maxAmountRequired": "2000",
-      "resource": "http://localhost:4025/telegram",
-      "description": "Deliver one Telegram message to a chat, group or channel.",
-      "mimeType": "application/json",
+      "network": "solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1",
+      "amount": "2000",
+      "asset": "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
       "payTo": "WwwuGbqHrwF5RG89KhUbmRWEvjnRH9k5kVM5p7T3WwW",
-      "maxTimeoutSeconds": 60,
-      "asset": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+      "maxTimeoutSeconds": 120,
       "extra": {
-        "name": "USD Coin",
-        "decimals": 6,
-        "feePayer": "2wKupLR9q6wXYppw8Gr2NvWxKBUqm4PPJKkQfoxHDBg4",
-        "amount": "2000"
+        "feePayer": "<the facilitator's fee payer>"
       }
     }
-  ]
+  ],
+  "extensions": { "bazaar": { "info": { "input": { … }, "output": { … } }, "schema": { … } } }
 }
 ```
+
+The `PAYMENT-REQUIRED` header is the base64 of the same object. Networks are CAIP-2 ids: `eip155:84532` is Base Sepolia and `solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1` is Solana Devnet (the defaults); with `NETWORK=base` they are `eip155:8453` and `solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp`. `extensions.bazaar` describes how to call the route and what it returns.
 
 Amounts are USDC atomic units (6 decimals): `"2000"` is `$0.002`.
 
 ## Settlement receipt
 
-Successful paid responses carry `X-PAYMENT-RESPONSE`, base64 JSON:
+Successful paid responses carry `PAYMENT-RESPONSE`, the facilitator's settlement as base64 JSON:
 
 ```json
 {
   "success": true,
-  "rail": "evm",
-  "network": "base-sepolia",
   "transaction": "0x…",
-  "payer": "0x…",
-  "amount": "2000",
-  "asset": "0x036CbD53842c5426634e7929541eC2318f3dCF7e",
-  "resource": "http://localhost:4025/telegram"
+  "network": "eip155:84532",
+  "payer": "0x…"
 }
 ```
 
-The same object is echoed in the response body's `payment` field, so an agent that only reads JSON still gets its receipt.
+The response body's `payment` field holds the payment as the route saw it (`rail`, `network`, `payer`, `amount`, `asset`, `resource`, `transaction`). On routes that settle first, it is the settled hash.
+
+If settlement fails, the answer is a 402 (with the failed settlement in `PAYMENT-RESPONSE`) and no artifact.
 
 ## Error codes
 
@@ -257,5 +255,5 @@ The same object is echoed in the response body's `payment` field, so an agent th
 | `delivery_rejected` | 400 | Telegram or the SMTP server refused the message — the message quotes the provider's exact reason |
 | `upstream_error` | 502 | The provider was unreachable or failed unexpectedly |
 | `no_payment_rail` | 500 | Neither rail is configured on this instance |
-| `facilitator_unreachable` | 502 | The rail's facilitator could not be reached to verify the payment |
-| `settlement_error` | 502 | The payment verified but settlement failed — you were not charged |
+| `facilitator_unreachable` | 502 | The facilitator could not be reached to verify the payment |
+| `settlement_error` | 502 | Routes that settle first: the payment verified but the facilitator could not be reached to settle it; the route did not run |

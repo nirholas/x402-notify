@@ -13,7 +13,7 @@ A TypeScript Express service that sells one Telegram bot message or one SMTP ema
 ## Layout
 
 - `src/server.ts`: Express app: free routes (`/health`, `/.well-known/x402`), static `public/`, paywall mount, `POST /telegram` and `POST /email` handlers, error mapping
-- `src/payments.ts`: x402 paywall: both rails, 402 body, facilitator verify and settle (settle runs before the route handler), env defaults, optional Solana checkout helper mount
+- `src/payments.ts`: x402 v2 paywall: both rails, 402 challenge, facilitator verify and settle (both routes are `settleFirst`, so settle runs before the route handler), optional Solana checkout helper mount. `src/x402.ts`: the shared protocol layer (headers, CAIP-2 networks, env defaults, facilitator client) on the official `@x402/*` packages
 - `src/service.ts`: Request validation, dry-run versus live switch, result shapes, `ServiceError`
 - `src/telegram.ts`: Telegram Bot API `sendMessage` adapter (20 s timeout)
 - `src/smtp.ts`: nodemailer SMTP adapter and acceptance receipt
@@ -41,8 +41,8 @@ There is no test suite. `npm run typecheck` runs `tsc --noEmit`, `npm run build`
 
 ## Rules
 
-- The paywall settles payment before the route handler runs, so 400, `delivery_rejected` and 502 responses on a paid request are still charged, and so is a dry run. Do not describe them as free.
-- Base defaults to `base-sepolia` but Solana defaults to mainnet (only `SOLANA_NETWORK=devnet` switches it). Do not write that both rails default to test networks.
+- Both paid routes settle payment before the route handler runs (`settleFirst`, because a sent message cannot be unsent), so 400, `delivery_rejected` and 502 responses on a paid request are still charged, and so is a dry run. Do not describe them as free.
+- Both rails default to test networks: Base Sepolia, and Solana Devnet (Solana follows `NETWORK`; `NETWORK=base` makes both mainnet). One facilitator (`FACILITATOR_URL`) settles both rails.
 - Never report a delivery that did not happen: dry runs must keep `delivered: false`, `source: "fixture"` and `dryRunReason`.
 - `from`, `replyTo` and `chatId` are caller-controlled. Do not add features that assume the caller is the operator.
 - GitHub Pages serves `docs/*.md` raw (`.nojekyll`), so link them with the `.md` extension.

@@ -3,7 +3,8 @@
  *
  * The x402 challenge a paid route answers with has to tell an agent two things
  * it cannot guess: how to call the route, and what it gets back for its money.
- * Both live under `accepts[].outputSchema` in the x402 Bazaar shape:
+ * Both are published in the 402 as the x402 v2 Bazaar discovery extension
+ * (`extensions.bazaar`), built from this `{ input, output }` pair:
  *
  *     outputSchema.input   how to invoke  (method + path/query params or JSON body fields)
  *     outputSchema.output  the JSON Schema of the 200/201 body
@@ -31,7 +32,7 @@ export type X402Input = {
   bodyRequired?: string[];
 };
 
-/** The `outputSchema` object published in every `accepts[]` entry. */
+/** The route schema, published in the 402 as `extensions.bazaar`. */
 export type X402RouteSchema = {
   input: X402Input;
   /** JSON Schema of the success response body. */
@@ -128,10 +129,10 @@ export const ROUTE_SCHEMAS: Record<string, RouteSchemaEntry> = {
                 "type": "string"
               },
               "transaction": {
-                "type": "string"
+                "type": ["string", "null"]
               },
               "payer": {
-                "type": "string"
+                "type": ["string", "null"]
               },
               "amount": {
                 "type": "string"
@@ -250,10 +251,10 @@ export const ROUTE_SCHEMAS: Record<string, RouteSchemaEntry> = {
                 "type": "string"
               },
               "transaction": {
-                "type": "string"
+                "type": ["string", "null"]
               },
               "payer": {
-                "type": "string"
+                "type": ["string", "null"]
               },
               "amount": {
                 "type": "string"

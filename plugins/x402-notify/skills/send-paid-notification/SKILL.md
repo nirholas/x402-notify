@@ -19,7 +19,7 @@ cd x402-notify && npm install
 npm run dev        # tsx src/server.ts, listens on :4025 (PORT overrides)
 ```
 
-Environment (see `.env.example`): `TELEGRAM_BOT_TOKEN` (from @BotFather; unset means `/telegram` is a validated dry run), `TELEGRAM_BASE_URL`, `SMTP_HOST` (unset means `/email` is a dry run), `SMTP_PORT` (587 STARTTLS, 465 implicit TLS), `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM`, `SMTP_SECURE`. Payment settings: `PAY_TO_ADDRESS` (Base receive address), `SOLANA_PAY_TO_ADDRESS`, `NETWORK` (`base-sepolia` default, or `base`), `SOLANA_NETWORK`, `FACILITATOR_URL`, `PUBLIC_BASE_URL`. Set your own pay-to addresses to be paid yourself. `npm run build` then `npm start` runs the compiled server.
+Environment (see `.env.example`): `TELEGRAM_BOT_TOKEN` (from @BotFather; unset means `/telegram` is a validated dry run), `TELEGRAM_BASE_URL`, `SMTP_HOST` (unset means `/email` is a dry run), `SMTP_PORT` (587 STARTTLS, 465 implicit TLS), `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM`, `SMTP_SECURE`. Payment settings: `PAY_TO_ADDRESS` (Base receive address), `SOLANA_PAY_TO_ADDRESS`, `NETWORK` (`base-sepolia` default, or `base`; Solana follows it: Devnet or mainnet), `SOLANA_NETWORK`, `FACILITATOR_URL` (one facilitator for both rails), `PUBLIC_BASE_URL`. Set your own pay-to addresses to be paid yourself. `npm run build` then `npm start` runs the compiled server.
 
 ## Routes
 
@@ -31,7 +31,7 @@ Environment (see `.env.example`): `TELEGRAM_BOT_TOKEN` (from @BotFather; unset m
 
 ## Paying
 
-An unpaid request to a paid route returns 402 with an `accepts` array listing both rails (USDC on Base or Solana). Sign the entry your wallet supports and retry with the base64 `X-PAYMENT` header. The settlement receipt is in the `X-PAYMENT-RESPONSE` header. The reference client is `examples/agent-client.ts` (`npm run client`), which uses `x402-fetch` with `PRIVATE_KEY` for a Base Sepolia wallet and `BASE_URL` (default `http://localhost:4025`).
+The service speaks x402 v2. An unpaid request to a paid route returns 402 with a `PAYMENT-REQUIRED` header (and the same JSON body) whose `accepts` array lists both rails (USDC on Base or Solana, CAIP-2 network ids). Sign the entry your wallet supports and retry with the base64 `PAYMENT-SIGNATURE` header. The settlement receipt is in the `PAYMENT-RESPONSE` header. Both routes settle before the message is sent, so a request rejected after payment is still charged. The reference client is `examples/agent-client.ts` (`npm run client`), which uses `@x402/fetch` with `PRIVATE_KEY` for a Base Sepolia wallet and `NOTIFY_URL` (default `http://localhost:4025`).
 
 Sending a message is itself irreversible: confirm the recipient and text with the user, as well as the price, before the paid call.
 

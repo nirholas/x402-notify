@@ -118,24 +118,25 @@ npm run dev   <span style="color:#7d8a9c"># http://localhost:4025</span></code><
     <div class="arrow">→</div>
     <div class="step"><b>2 · 402</b><span>Server quotes the price on <em>both</em> rails</span></div>
     <div class="arrow">→</div>
-    <div class="step"><b>3 · Pay</b><span>Client signs on its rail, retries with <code>X-PAYMENT</code></span></div>
+    <div class="step"><b>3 · Pay</b><span>Client signs on its rail, retries with <code>PAYMENT-SIGNATURE</code>; the server verifies it</span></div>
     <div class="arrow">→</div>
-    <div class="step"><b>4 · 200</b><span>Artifact in the body + settlement receipt header</span></div>
+    <div class="step"><b>4 · 200</b><span>Artifact in the body + settlement receipt header (settled before the message is sent)</span></div>
   </div>
 </section>
 
 <section>
   <h2>Two rails, one challenge</h2>
-  <p>Pay in USDC on Base or Solana — your client picks. The 402 body always lists both.</p>
+  <p>Pay in USDC on Base or Solana — your client picks. The 402 (x402 v2: <code>PAYMENT-REQUIRED</code> header and JSON body) always lists both.</p>
+  <p>Both rails default to testnets: Base Sepolia (<code>eip155:84532</code>) and Solana Devnet (<code>solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1</code>). <code>NETWORK=base</code> switches both to mainnet. One facilitator settles both.</p>
   <div class="rails">
     <div class="rail">
       <h3>EVM · Base</h3>
-      <p>USDC on <code>base-sepolia</code> (or <code>base</code>). The wallet signs an EIP-3009 authorization locally — no server round-trip.</p>
+      <p>USDC on Base Sepolia, <code>eip155:84532</code> (or Base, <code>eip155:8453</code>). The wallet signs an EIP-3009 authorization locally — no server round-trip.</p>
       <div class="addr">0x40252CFDF8B20Ed757D61ff157719F33Ec332402</div>
     </div>
     <div class="rail">
       <h3>Solana</h3>
-      <p>USDC SPL transfer on <code>solana</code>. A facilitator sponsor pays the SOL network fee, so buyers need only USDC. Helpers at <code>/api/x402-checkout</code> build and wrap the transaction.</p>
+      <p>USDC SPL transfer on Solana Devnet (or mainnet with <code>NETWORK=base</code>). The facilitator's fee payer pays the SOL network fee, so buyers need only USDC. Helpers at <code>/api/x402-checkout</code> build and wrap the transaction.</p>
       <div class="addr">WwwuGbqHrwF5RG89KhUbmRWEvjnRH9k5kVM5p7T3WwW</div>
     </div>
   </div>
@@ -143,10 +144,12 @@ npm run dev   <span style="color:#7d8a9c"># http://localhost:4025</span></code><
 
 <section>
   <h2>Quickstart for agents</h2>
-  <pre><code>import { privateKeyToAccount } from "viem/accounts";
-import { wrapFetchWithPayment } from "x402-fetch";
+  <pre><code>import { ExactEvmScheme } from "@x402/evm/exact/client";
+import { wrapFetchWithPayment, x402Client } from "@x402/fetch";
+import { privateKeyToAccount } from "viem/accounts";
 
-const payFetch = wrapFetchWithPayment(fetch, privateKeyToAccount(process.env.PRIVATE_KEY));
+const client = new x402Client().register("eip155:*", new ExactEvmScheme(privateKeyToAccount(process.env.PRIVATE_KEY)));
+const payFetch = wrapFetchWithPayment(fetch, client);
 
 // Ping a chat — $0.002
 const tg = await (await payFetch("http://localhost:4025/telegram", {

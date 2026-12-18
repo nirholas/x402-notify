@@ -13,7 +13,7 @@
       "email": "nichxbt@gmail.com",
       "url": "https://github.com/nirholas/x402-notify"
     },
-    "x-guidance": "Real message delivery per-message: Telegram bot messages and SMTP email with delivery receipts in-response. Every paid route answers an unpaid request with HTTP 402 and a list of accepted payments (USDC on Base or Solana — pick either), then returns the purchased artifact in the body of the same request once you retry with an X-PAYMENT header. Payment and delivery happen in one round trip; nothing is promised for later. POST /telegram ($0.002) returns {messageId, chat, deliveredAt} POST /email ($0.002) returns SMTP acceptance receipt"
+    "x-guidance": "Real message delivery per-message: Telegram bot messages and SMTP email with delivery receipts in-response. Every paid route answers an unpaid request with HTTP 402 and a list of accepted payments (USDC on Base or Solana — pick either), then returns the purchased artifact in the body of the same request once you retry with a PAYMENT-SIGNATURE header. Payment and delivery happen in one round trip; nothing is promised for later. POST /telegram ($0.002) returns {messageId, chat, deliveredAt} POST /email ($0.002) returns SMTP acceptance receipt. Both routes settle the payment before the message is sent (a delivered message cannot be unsent), so a request rejected after payment (400, delivery_rejected, 502) is still charged."
   },
   "servers": [
     {
@@ -78,8 +78,8 @@
           "200": {
             "description": "`{messageId, chat, deliveredAt}` — the message id and the chat Telegram resolved, usable later to reply to or edit the message",
             "headers": {
-              "X-PAYMENT-RESPONSE": {
-                "description": "Base64 JSON settlement receipt (rail, network, transaction, payer).",
+              "PAYMENT-RESPONSE": {
+                "description": "Base64 JSON x402 v2 SettleResponse (success, transaction, network, payer).",
                 "schema": {
                   "type": "string"
                 }
@@ -150,13 +150,20 @@
                           "type": "string"
                         },
                         "network": {
-                          "type": "string"
+                          "type": "string",
+                          "description": "CAIP-2 network id"
                         },
                         "transaction": {
-                          "type": "string"
+                          "type": [
+                            "string",
+                            "null"
+                          ]
                         },
                         "payer": {
-                          "type": "string"
+                          "type": [
+                            "string",
+                            "null"
+                          ]
                         },
                         "amount": {
                           "type": "string"
@@ -167,7 +174,8 @@
                         "resource": {
                           "type": "string"
                         }
-                      }
+                      },
+                      "description": "The payment for this call. `network` is a CAIP-2 id. `transaction` is the settlement tx hash / signature on routes that settle before running; on routes that settle only after a successful answer it is null here and the hash is in the PAYMENT-RESPONSE header."
                     }
                   }
                 },
@@ -190,7 +198,7 @@
                   "payment": {
                     "success": true,
                     "rail": "evm",
-                    "network": "base-sepolia",
+                    "network": "eip155:84532",
                     "transaction": "0x9c1f…",
                     "payer": "0xA11ce…",
                     "amount": "2000",
@@ -205,7 +213,15 @@
             "$ref": "#/components/responses/BadRequest"
           },
           "402": {
-            "$ref": "#/components/responses/PaymentRequired"
+            "$ref": "#/components/responses/PaymentRequired",
+            "headers": {
+              "PAYMENT-REQUIRED": {
+                "description": "Base64 JSON x402 v2 PaymentRequired (same object as the body).",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
           },
           "502": {
             "$ref": "#/components/responses/UpstreamError"
@@ -272,8 +288,8 @@
           "200": {
             "description": "the SMTP acceptance receipt — raw `250 …` response, reply code, Message-ID, host — plus accepted/rejected recipients and the envelope as sent",
             "headers": {
-              "X-PAYMENT-RESPONSE": {
-                "description": "Base64 JSON settlement receipt (rail, network, transaction, payer).",
+              "PAYMENT-RESPONSE": {
+                "description": "Base64 JSON x402 v2 SettleResponse (success, transaction, network, payer).",
                 "schema": {
                   "type": "string"
                 }
@@ -356,13 +372,20 @@
                           "type": "string"
                         },
                         "network": {
-                          "type": "string"
+                          "type": "string",
+                          "description": "CAIP-2 network id"
                         },
                         "transaction": {
-                          "type": "string"
+                          "type": [
+                            "string",
+                            "null"
+                          ]
                         },
                         "payer": {
-                          "type": "string"
+                          "type": [
+                            "string",
+                            "null"
+                          ]
                         },
                         "amount": {
                           "type": "string"
@@ -373,7 +396,8 @@
                         "resource": {
                           "type": "string"
                         }
-                      }
+                      },
+                      "description": "The payment for this call. `network` is a CAIP-2 id. `transaction` is the settlement tx hash / signature on routes that settle before running; on routes that settle only after a successful answer it is null here and the hash is in the PAYMENT-RESPONSE header."
                     }
                   }
                 },
@@ -404,11 +428,11 @@
                   "payment": {
                     "success": true,
                     "rail": "solana",
-                    "network": "solana",
+                    "network": "solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1",
                     "transaction": "5xkQ…",
                     "payer": "9wFh…",
                     "amount": "2000",
-                    "asset": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+                    "asset": "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
                     "resource": "http://localhost:4025/email"
                   }
                 }
@@ -419,7 +443,15 @@
             "$ref": "#/components/responses/BadRequest"
           },
           "402": {
-            "$ref": "#/components/responses/PaymentRequired"
+            "$ref": "#/components/responses/PaymentRequired",
+            "headers": {
+              "PAYMENT-REQUIRED": {
+                "description": "Base64 JSON x402 v2 PaymentRequired (same object as the body).",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
           },
           "502": {
             "$ref": "#/components/responses/UpstreamError"
@@ -515,17 +547,14 @@
     "schemas": {
       "PaymentRequirements": {
         "type": "object",
-        "description": "One accepted way to pay, as defined by the x402 protocol.",
+        "description": "One accepted payment option (x402 v2 PaymentRequirements).",
         "required": [
           "scheme",
           "network",
-          "maxAmountRequired",
-          "resource",
-          "description",
-          "mimeType",
+          "amount",
+          "asset",
           "payTo",
-          "maxTimeoutSeconds",
-          "asset"
+          "maxTimeoutSeconds"
         ],
         "properties": {
           "scheme": {
@@ -536,42 +565,30 @@
           },
           "network": {
             "type": "string",
-            "enum": [
-              "base-sepolia",
-              "base",
-              "solana",
-              "solana-devnet"
-            ],
-            "description": "The settlement network. Both an EVM and a Solana entry are always offered."
+            "description": "CAIP-2 network id: eip155:8453 (Base), eip155:84532 (Base Sepolia), solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp (Solana), solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1 (Solana Devnet).",
+            "examples": [
+              "eip155:84532",
+              "solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1"
+            ]
           },
-          "maxAmountRequired": {
+          "amount": {
             "type": "string",
-            "description": "Price in USDC atomic units (6 decimals). $0.002 → \"2000\"."
-          },
-          "resource": {
-            "type": "string",
-            "format": "uri"
-          },
-          "description": {
-            "type": "string"
-          },
-          "mimeType": {
-            "type": "string"
-          },
-          "payTo": {
-            "type": "string",
-            "description": "EVM address or Solana base58 address."
-          },
-          "maxTimeoutSeconds": {
-            "type": "integer"
+            "description": "Price in USDC atomic units (6 decimals): \"10000\" = $0.01."
           },
           "asset": {
             "type": "string",
             "description": "USDC contract address (EVM) or SPL mint (Solana)."
           },
+          "payTo": {
+            "type": "string",
+            "description": "Receive address (0x… for EVM, base58 for Solana)."
+          },
+          "maxTimeoutSeconds": {
+            "type": "integer"
+          },
           "extra": {
             "type": "object",
-            "additionalProperties": true
+            "description": "EVM: EIP-712 domain (`name`, `version`). Solana: `feePayer`, the facilitator account that pays the SOL network fee."
           }
         }
       },
@@ -579,21 +596,29 @@
         "type": "object",
         "required": [
           "x402Version",
+          "resource",
           "accepts"
         ],
         "properties": {
           "x402Version": {
             "type": "integer",
-            "const": 1
+            "const": 2
           },
           "error": {
             "type": "string"
+          },
+          "resource": {
+            "$ref": "#/components/schemas/ResourceInfo"
           },
           "accepts": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/PaymentRequirements"
             }
+          },
+          "extensions": {
+            "type": "object",
+            "description": "x402 v2 extensions. `bazaar` describes how to call the route and what the paid answer looks like."
           }
         }
       },
@@ -607,30 +632,54 @@
             "type": "string"
           }
         }
+      },
+      "ResourceInfo": {
+        "type": "object",
+        "required": [
+          "url"
+        ],
+        "properties": {
+          "url": {
+            "type": "string",
+            "format": "uri"
+          },
+          "description": {
+            "type": "string"
+          },
+          "mimeType": {
+            "type": "string"
+          },
+          "serviceName": {
+            "type": "string"
+          }
+        }
       }
     },
     "responses": {
       "PaymentRequired": {
-        "description": "Payment required. The body lists both rails — pay with USDC on Base or on Solana, then retry with an `X-PAYMENT` header.",
+        "description": "Payment required. The body lists both rails — pay with USDC on Base or on Solana, then retry with a `PAYMENT-SIGNATURE` header.",
         "content": {
           "application/json": {
             "schema": {
               "$ref": "#/components/schemas/PaymentRequiredResponse"
             },
             "example": {
-              "x402Version": 1,
-              "error": "X-PAYMENT header is required",
+              "x402Version": 2,
+              "error": "PAYMENT-SIGNATURE header is required",
+              "resource": {
+                "url": "http://localhost:4025/telegram",
+                "description": "Deliver one Telegram message — message id and chat returned in-response",
+                "mimeType": "application/json",
+                "serviceName": "x402-notify"
+              },
               "accepts": [
                 {
                   "scheme": "exact",
-                  "network": "base-sepolia",
-                  "maxAmountRequired": "2000",
-                  "resource": "http://localhost:4025/telegram",
-                  "description": "Deliver one Telegram message to a chat, group or channel.",
-                  "mimeType": "application/json",
-                  "payTo": "0x40252CFDF8B20Ed757D61ff157719F33Ec332402",
-                  "maxTimeoutSeconds": 60,
+                  "network": "eip155:84532",
+                  "amount": "2000",
                   "asset": "0x036CbD53842c5426634e7929541eC2318f3dCF7e",
+                  "payTo": "0x40252CFDF8B20Ed757D61ff157719F33Ec332402",
+                  "maxTimeoutSeconds": 120,
                   "extra": {
                     "name": "USDC",
                     "version": "2"
@@ -638,19 +687,13 @@
                 },
                 {
                   "scheme": "exact",
-                  "network": "solana",
-                  "maxAmountRequired": "2000",
-                  "resource": "http://localhost:4025/telegram",
-                  "description": "Deliver one Telegram message to a chat, group or channel.",
-                  "mimeType": "application/json",
+                  "network": "solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1",
+                  "amount": "2000",
+                  "asset": "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
                   "payTo": "WwwuGbqHrwF5RG89KhUbmRWEvjnRH9k5kVM5p7T3WwW",
-                  "maxTimeoutSeconds": 60,
-                  "asset": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+                  "maxTimeoutSeconds": 120,
                   "extra": {
-                    "name": "USD Coin",
-                    "decimals": 6,
-                    "feePayer": "2wKupLR9q6wXYppw8Gr2NvWxKBUqm4PPJKkQfoxHDBg4",
-                    "amount": "2000"
+                    "feePayer": "<the facilitator's fee payer>"
                   }
                 }
               ]

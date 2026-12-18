@@ -24,23 +24,29 @@ curl -i -X POST http://localhost:4025/telegram \
 ```http
 HTTP/1.1 402 Payment Required
 Content-Type: application/json
+PAYMENT-REQUIRED: eyJ4NDAyVmVyc2lvbiI6Miwi…
 ```
+
+The `PAYMENT-REQUIRED` header is the base64 of the same object the body carries:
 
 ```json
 {
-  "x402Version": 1,
-  "error": "X-PAYMENT header is required",
+  "x402Version": 2,
+  "error": "PAYMENT-SIGNATURE header is required",
+  "resource": {
+    "url": "http://localhost:4025/telegram",
+    "description": "Deliver one Telegram message — message id and chat returned in-response",
+    "mimeType": "application/json",
+    "serviceName": "x402-notify"
+  },
   "accepts": [
     {
       "scheme": "exact",
-      "network": "base-sepolia",
-      "maxAmountRequired": "2000",
-      "resource": "http://localhost:4025/telegram",
-      "description": "Deliver one Telegram message to a chat, group or channel.",
-      "mimeType": "application/json",
-      "payTo": "0x40252CFDF8B20Ed757D61ff157719F33Ec332402",
-      "maxTimeoutSeconds": 60,
+      "network": "eip155:84532",
+      "amount": "2000",
       "asset": "0x036CbD53842c5426634e7929541eC2318f3dCF7e",
+      "payTo": "0x40252CFDF8B20Ed757D61ff157719F33Ec332402",
+      "maxTimeoutSeconds": 120,
       "extra": {
         "name": "USDC",
         "version": "2"
@@ -48,41 +54,39 @@ Content-Type: application/json
     },
     {
       "scheme": "exact",
-      "network": "solana",
-      "maxAmountRequired": "2000",
-      "resource": "http://localhost:4025/telegram",
-      "description": "Deliver one Telegram message to a chat, group or channel.",
-      "mimeType": "application/json",
+      "network": "solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1",
+      "amount": "2000",
+      "asset": "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
       "payTo": "WwwuGbqHrwF5RG89KhUbmRWEvjnRH9k5kVM5p7T3WwW",
-      "maxTimeoutSeconds": 60,
-      "asset": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+      "maxTimeoutSeconds": 120,
       "extra": {
-        "name": "USD Coin",
-        "decimals": 6,
-        "feePayer": "2wKupLR9q6wXYppw8Gr2NvWxKBUqm4PPJKkQfoxHDBg4",
-        "amount": "2000"
+        "feePayer": "<the facilitator's fee payer>"
       }
     }
-  ]
+  ],
+  "extensions": { "bazaar": { "info": { "input": { … }, "output": { … } }, "schema": { … } } }
 }
 ```
 
 **Both rails, one challenge.** Pick either entry:
 
-- the `base-sepolia` entry → sign an EIP-3009 USDC authorization
-- the `solana` entry → sign an SPL `transferChecked`
+- the `eip155:84532` (Base Sepolia) entry → sign an EIP-3009 USDC authorization
+- the `solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1` (Solana Devnet) entry → sign an SPL `transferChecked`
 
-`maxAmountRequired` is in USDC atomic units (6 decimals), so `"2000"` = `$0.002`.
+Networks are CAIP-2 ids. With `NETWORK=base` they are `eip155:8453` (Base) and
+`solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp` (Solana mainnet).
+
+`amount` is in USDC atomic units (6 decimals), so `"2000"` = `$0.002`.
 
 ## 2a. Pay on Base (EVM)
 
-The EIP-3009 signature is produced by your wallet, so this step isn't a `curl`. The payload you base64-encode into `X-PAYMENT` looks like:
+The EIP-3009 signature is produced by your wallet, so this step isn't a `curl`. The payload you base64-encode into `PAYMENT-SIGNATURE` is an x402 v2 `PaymentPayload` that echoes the entry you picked in `accepted`:
 
 ```json
 {
-  "x402Version": 1,
-  "scheme": "exact",
-  "network": "base-sepolia",
+  "x402Version": 2,
+  "resource": { "url": "http://localhost:4025/telegram", … },
+  "accepted": { <the eip155:84532 entry from accepts> },
   "payload": {
     "signature": "0x…",
     "authorization": {
@@ -98,45 +102,46 @@ The EIP-3009 signature is produced by your wallet, so this step isn't a `curl`. 
 ```
 
 ```bash
-X_PAYMENT=$(printf '%s' "$PAYLOAD_JSON" | base64 -w0)
+PAYMENT=$(printf '%s' "$PAYLOAD_JSON" | base64 -w0)
 ```
 
-In practice let [`x402-fetch`](https://www.npmjs.com/package/x402-fetch) build it — see [`agent-client.ts`](agent-client.ts).
+In practice let [`@x402/fetch`](https://www.npmjs.com/package/@x402/fetch) build it — see [`agent-client.ts`](agent-client.ts).
 
 ## 2b. Pay on Solana
 
 Solana wallets sign serialized transactions, so the server builds one:
 
 ```bash
-# Save the solana accept from step 1
-ACCEPT='{"scheme":"exact","network":"solana","amount":"2000","asset":"EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v","payTo":"WwwuGbqHrwF5RG89KhUbmRWEvjnRH9k5kVM5p7T3WwW","extra":{"name":"USD Coin","decimals":6,"feePayer":"2wKupLR9q6wXYppw8Gr2NvWxKBUqm4PPJKkQfoxHDBg4"}}'
+# Save the Solana accept from step 1 (feePayer is whatever the 402 carried)
+ACCEPT='{"scheme":"exact","network":"solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1","amount":"2000","asset":"4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU","payTo":"WwwuGbqHrwF5RG89KhUbmRWEvjnRH9k5kVM5p7T3WwW","maxTimeoutSeconds":120,"extra":{"feePayer":"FEE_PAYER_FROM_THE_402"}}'
 
 # Build the unsigned transfer
 curl -s -X POST 'http://localhost:4025/api/x402-checkout?action=prepare' \
   -H 'content-type: application/json' \
   -d "{\"accept\": $ACCEPT, \"buyer\": \"YOUR_BASE58_PUBKEY\"}"
-# → { "network": "solana", "tx_base64": "…", "recent_blockhash": "…" }
+# → { "network": "solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1", "tx_base64": "…", "recent_blockhash": "…" }
 
 # …sign tx_base64 in your wallet, then wrap it…
 curl -s -X POST 'http://localhost:4025/api/x402-checkout?action=encode' \
   -H 'content-type: application/json' \
   -d "{\"accept\": $ACCEPT, \"signed_tx_base64\": \"SIGNED_TX\", \"resource_url\": \"http://localhost:4025/telegram\"}"
-# → { "x_payment": "…" }
+# → { "x_payment": "…" }   (an x402 v2 payload: send it as PAYMENT-SIGNATURE)
+PAYMENT='<the x_payment value>'
 ```
 
-The `feePayer` sponsor pays the SOL network fee — you only need USDC.
+The `feePayer` is the facilitator's fee payer: it pays the SOL network fee, so you only need USDC.
 
 ## 3. Retry with the header → `200`
 
 ```bash
-curl -sD - -X POST http://localhost:4025/telegram \
+curl -sD - -H "PAYMENT-SIGNATURE: $PAYMENT" -X POST http://localhost:4025/telegram \
   -H 'Content-Type: application/json' \
   -d '{"chatId":"123456789","text":"Deploy finished - all 412 tests green.","parseMode":"Markdown"}'
 ```
 
 ```http
 HTTP/1.1 200 OK
-X-PAYMENT-RESPONSE: eyJzdWNjZXNzIjp0cnVlLCJyYWlsIjoiZXZtIiwi…
+PAYMENT-RESPONSE: eyJzdWNjZXNzIjp0cnVlLCJ0cmFuc2FjdGlvbiI6…
 ```
 
 ```json
@@ -159,7 +164,7 @@ X-PAYMENT-RESPONSE: eyJzdWNjZXNzIjp0cnVlLCJyYWlsIjoiZXZtIiwi…
   "payment": {
     "success": true,
     "rail": "evm",
-    "network": "base-sepolia",
+    "network": "eip155:84532",
     "transaction": "0x9c1f…",
     "payer": "0xA11ce…",
     "amount": "2000",
@@ -173,17 +178,17 @@ Decode the receipt header:
 
 ```bash
 echo "$RESPONSE_HEADER" | base64 -d
-# {"success":true,"rail":"evm","network":"base-sepolia","transaction":"0x…","payer":"0x…"}
+# {"success":true,"transaction":"0x…","network":"eip155:84532","payer":"0x…"}
 ```
 
-The same object is in the body's `payment` field, so you can skip the header entirely.
+The body's `payment` field has the rail, network, payer, amount and asset. Both routes settle the payment before the message is sent (a delivered message cannot be unsent), so a request rejected after payment (400, delivery_rejected, 502) is still charged.
 
 ## Other routes
 
 ### `POST /email` — $0.002
 
 ```bash
-curl -s -X POST http://localhost:4025/email \
+curl -s -H "PAYMENT-SIGNATURE: $PAYMENT" -X POST http://localhost:4025/email \
   -H 'Content-Type: application/json' \
   -d '{
     "to": ["dana@example.com"],
@@ -207,3 +212,4 @@ curl -s -X POST http://localhost:4025/email \
 | `delivery_rejected` | 400 | Telegram or the SMTP server refused the message — the message quotes the provider's exact reason |
 | `upstream_error` | 502 | The provider was unreachable or failed unexpectedly |
 | `facilitator_unreachable` | 502 | The facilitator is down or unreachable — retry; you were not charged |
+| (402 with a settlement error) | 402 | The payment verified but did not settle; you were not charged and got no artifact |

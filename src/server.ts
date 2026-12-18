@@ -13,6 +13,7 @@ import {
   type RoutePrices,
 } from "./payments.js";
 import { ROUTE_SCHEMAS } from "./schemas.js";
+import { facilitatorUrl, liveManifest } from "./x402.js";
 import {
   emailSource,
   sendEmail,
@@ -30,8 +31,14 @@ const PUBLIC_DIR = path.resolve(__dirname, "..", "public");
 // openapi.json (`src/schemas.ts`) and republished inside the 402 challenge, so
 // an agent that has only ever seen a 402 still knows how to call the route.
 const PRICES: RoutePrices = {
-  "POST /telegram": { price: "$0.002", ...ROUTE_SCHEMAS["POST /telegram"] },
-  "POST /email": { price: "$0.002", ...ROUTE_SCHEMAS["POST /email"] },
+  // Both routes settle before the handler: a delivered message cannot be
+  // unsent, so the payment must have moved first (otherwise one signed
+  // payment replayed on parallel requests, or one that never settles, would
+  // get messages relayed for free). A request the handler then rejects
+  // (400, delivery_rejected, 502) is charged.
+  "POST /telegram": { price: "$0.002", settleFirst: true, ...ROUTE_SCHEMAS["POST /telegram"] },
+  // See above: settles before the email is relayed.
+  "POST /email": { price: "$0.002", settleFirst: true, ...ROUTE_SCHEMAS["POST /email"] },
 };
 
 const app = express();
@@ -48,9 +55,13 @@ app.get("/health", (_req, res) => {
   });
 });
 
-app.get("/.well-known/x402", (_req, res) => {
-  const manifest = JSON.parse(readFileSync(path.join(PUBLIC_DIR, ".well-known", "x402"), "utf8"));
-  res.type("application/json").json(manifest);
+// Discovery manifest with the live rails (networks, payTo, facilitator).
+const manifest = JSON.parse(readFileSync(path.join(PUBLIC_DIR, ".well-known", "x402"), "utf8")) as Record<
+  string,
+  unknown
+>;
+app.get("/.well-known/x402", async (_req, res) => {
+  res.type("application/json").send(JSON.stringify(await liveManifest(manifest), null, 2));
 });
 
 app.use(express.static(PUBLIC_DIR, { dotfiles: "allow" }));
@@ -106,8 +117,9 @@ app.listen(port, () => {
   console.log(`  email:    ${mail === "live" ? `live via ${process.env.SMTP_HOST}` : "dry run — set SMTP_HOST to relay"}`);
   console.log("  payment rails:");
   for (const rail of activeRails()) {
-    console.log(`    ${rail.rail.padEnd(7)} ${rail.network.padEnd(14)} → ${rail.payTo}`);
+    console.log(`    ${rail.rail.padEnd(7)} ${rail.network.padEnd(40)} → ${rail.payTo}`);
   }
+  console.log(`  facilitator: ${facilitatorUrl()}`);
   if (usingSuiteDefaultPayTo()) {
     console.log(
       "  note: using suite default payTo — set PAY_TO_ADDRESS/SOLANA_PAY_TO_ADDRESS to receive funds yourself",

@@ -33,14 +33,16 @@ PRIVATE_KEY=0x... npm run client
 
 ## Payment requirements
 
-Both routes cost `$0.002` (2000 atomic USDC). The unpaid response is `402` with `x402Version: 1`, scheme `exact`, `maxTimeoutSeconds: 60` and one `accepts` entry per rail. Read from `src/payments.ts`:
+Both routes cost `$0.002` (2000 atomic USDC). The service speaks x402 v2: the unpaid response is `402` with the `PaymentRequired` object (`x402Version: 2`) in the `PAYMENT-REQUIRED` header (base64) and as the body, scheme `exact`, `maxTimeoutSeconds: 120`, CAIP-2 network ids and one `accepts` entry per rail. The client retries with a `PAYMENT-SIGNATURE` header and gets the settlement in `PAYMENT-RESPONSE`; v1 clients that send `X-PAYMENT` get a 402 asking them to upgrade. Read from `src/payments.ts` and `src/x402.ts`:
 
-| Rail | Network (default) | Facilitator (default) | Override |
-|---|---|---|---|
-| EVM | `base-sepolia` (testnet) | `https://x402.org/facilitator` | `NETWORK=base`, `FACILITATOR_URL` |
-| Solana | `solana` (**mainnet**) | `https://facilitator.payai.network` | `SOLANA_NETWORK=devnet`, `SOLANA_FACILITATOR_URL` |
+| Rail | Network (default) | Override |
+|---|---|---|
+| EVM | `eip155:84532` (Base Sepolia) | `NETWORK=base` (or `eip155:8453`) for Base mainnet |
+| Solana | follows `NETWORK`: `solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1` (Devnet) with Base Sepolia, `solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp` (mainnet) with Base | `SOLANA_NETWORK=devnet` or `mainnet-beta` (or a CAIP-2 id) |
 
-The rails do not default alike: Base starts on testnet, Solana starts on mainnet, and only the exact value `devnet` switches Solana. `payTo` defaults to the suite's public receive addresses (`PAY_TO_ADDRESS`, `SOLANA_PAY_TO_ADDRESS`); the server prints a note at startup while either is unset. The Solana fee payer is a PayAI sponsor account (`SOLANA_FEE_PAYER` overrides it), so a buyer needs USDC but no SOL. Payment is verified and settled before the route handler runs.
+Both rails default to testnets. One facilitator, `FACILITATOR_URL`, settles both: `https://x402.org/facilitator` when both rails are testnets (it settles only Base Sepolia and Solana Devnet), `https://facilitator.payai.network` otherwise (free, no key). At startup the server reads the facilitator's `/supported` list and leaves out any rail it cannot settle. `payTo` defaults to the suite's public receive addresses (`PAY_TO_ADDRESS`, `SOLANA_PAY_TO_ADDRESS`); the server prints a note at startup while either is the suite default. The Solana fee payer is the facilitator's, read from its `/supported` list, so a buyer needs USDC but no SOL.
+
+Both routes settle the payment before the route handler runs (they are marked `settleFirst` in `src/server.ts`): a delivered message cannot be unsent, so the money has to move first. If settlement fails, the answer is a 402 and nothing is sent.
 
 ## API
 
@@ -64,8 +66,8 @@ Limits enforced by the code: Telegram `text` at most 4096 characters; email at m
 | `SMTP_PORT`, `SMTP_SECURE` | `587` (STARTTLS), implicit TLS on `465` | Connection mode |
 | `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM` | unset | SMTP credentials and default From address |
 | `PAY_TO_ADDRESS`, `SOLANA_PAY_TO_ADDRESS` | suite public receive addresses | Where fees are paid |
-| `NETWORK`, `SOLANA_NETWORK` | `base-sepolia`, `solana` (mainnet) | Payment networks |
-| `FACILITATOR_URL`, `SOLANA_FACILITATOR_URL`, `SOLANA_FEE_PAYER` | x402.org, PayAI, PayAI sponsor | Facilitators and fee payer |
+| `NETWORK`, `SOLANA_NETWORK` | `base-sepolia`; Solana follows `NETWORK` (Devnet) | Payment networks |
+| `FACILITATOR_URL` | x402.org on testnets, PayAI on mainnet | One facilitator for both rails; it also supplies the Solana fee payer |
 | `PUBLIC_BASE_URL` | request host | Base of the `resource` URL in the 402 |
 
 To find a Telegram `chatId`, message your bot, then read `result[].message.chat.id` from `https://api.telegram.org/bot<TOKEN>/getUpdates`. For a channel use `@channelusername` and make the bot an admin.
@@ -82,7 +84,7 @@ Only after you configure it. A fresh install is a dry run on both channels: it v
 
 ### Am I charged for a dry run or a rejected request?
 
-Yes to both. The paywall settles payment before the handler runs, so a missing field (`400`), a Telegram or SMTP refusal (`400 delivery_rejected`) and an unreachable provider (`502 upstream_error`) are charged like a success. The one case that is not charged is a failed settlement (`502 settlement_error`) or an unreachable facilitator. Check `GET /health` for `channels` before paying, and validate the request on the client.
+Yes to both. Both routes settle payment before the handler runs, because a sent message cannot be taken back, so a missing field (`400`), a Telegram or SMTP refusal (`400 delivery_rejected`) and an unreachable provider (`502 upstream_error`) are charged like a success. The cases that are not charged are a failed settlement (`402`), an unreachable facilitator during settlement (`502 settlement_error`) or verification (`502 facilitator_unreachable`); nothing is sent in those cases. Check `GET /health` for `channels` before paying, and validate the request on the client.
 
 ### What does the email receipt prove?
 
@@ -98,7 +100,7 @@ Any server nodemailer can reach: `SMTP_HOST` with `SMTP_PORT` (default 587 with 
 
 ### Which networks do I pay on, and which are real money?
 
-USDC on Base (`base-sepolia` by default) or Solana (`solana` mainnet by default). Set `SOLANA_NETWORK=devnet` for a safe first run. The default `payTo` addresses belong to the suite, not to you, so set your own before charging anyone.
+USDC on Base (Base Sepolia, `eip155:84532`, by default) or Solana (Devnet by default; mainnet when `NETWORK=base`). Both default to test networks, so a first run moves no real money. The default `payTo` addresses belong to the suite, not to you, so set your own before charging anyone.
 
 ### Does it have a test suite?
 
