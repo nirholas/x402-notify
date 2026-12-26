@@ -48,7 +48,7 @@
     "@x402/svm": "^2.34.0",
     "dotenv": "^18.0.10",
     "express": "^5.3.0",
-    "nodemailer": "^10.6.7",
+    "nodemailer": "^11.1.0",
     "viem": "^2.58.13"
   },
   "devDependencies": {
